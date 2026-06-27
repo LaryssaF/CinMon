@@ -1,190 +1,138 @@
 # scenes/exploracao.py
-# Cena de exploração do mapa: movimento do player, coleta de itens,
-# interação com NPCs e exibição de contador em tempo real.
-
 import pygame
-from scenes.gerenciador import Cena
+from scenes.gerenciador import Cena, GerenciadorCenas
 from entities.player import Player
 from entities.item import ItemMapa, Inventario, verificar_coleta
-from ui.hud import (
-    texto, mostrar_contador_item, mostrar_dialogo,
-    desenhar_caixa_dialogo, NotificacaoFlutuante
-)
-from ui.dialogo import GerenciadorDialogo
-from core.config import BRANCO, AMARELO, CINZA_CL, PRETO
+from ui import hud, dialogo as dlg_mod
+from core.config import (LARGURA, ALTURA, VERDE, CINZA, PRETO,
+                          AZUL_ESC, BRANCO, AMARELO)
 
 
 class CenaExploracao(Cena):
-    """
-    Cena de exploração genérica.
+    def __init__(self, gerenciador: GerenciadorCenas):
+        super().__init__(gerenciador)
 
-    Parâmetros
-    ----------
-    fundo       : Surface do cenário
-    player      : instância de Player
-    objetos     : lista de pygame.Rect que bloqueiam movimento
-    itens       : lista de ItemMapa disponíveis no cenário
-    inventario  : Inventario compartilhado entre cenas
-    npcs        : lista de dicts {'rect': Rect, 'falas': [str]}
-    proxima_fn  : callable(player, inventario) → Cena | None
-                  Chamado a cada frame; retorna a próxima cena ou None.
-    """
+        self.player = Player()
+        self.inventario = Inventario()
+        self.dialogo = dlg_mod.GerenciadorDialogo()
 
-    def __init__(self, fundo: pygame.Surface, player: Player,
-                 objetos: list[pygame.Rect],
-                 itens: list[ItemMapa],
-                 inventario: Inventario,
-                 npcs: list[dict] | None = None,
-                 proxima_fn=None):
-        self.fundo = fundo
-        self.player = player
-        self.objetos = objetos
-        self.itens = itens
-        self.inventario = inventario
-        self.npcs = npcs or []
-        self._proxima_fn = proxima_fn
-        self._proxima: Cena | None = None
+        # Objetos de colisão (paredes, bancadas, etc.)
+        self.colisoes: list[pygame.Rect] = [
+            pygame.Rect(0,   0,   LARGURA, 16),   # borda superior
+            pygame.Rect(0,   ALTURA - 16, LARGURA, 16),  # borda inferior
+            pygame.Rect(0,   0,   16, ALTURA),    # borda esquerda
+            pygame.Rect(LARGURA - 16, 0, 16, ALTURA),    # borda direita
+            pygame.Rect(200, 150, 180, 32),        # bancada de exemplo
+            pygame.Rect(600, 300, 200, 32),        # bancada de exemplo 2
+        ]
 
-        self.dialogo = GerenciadorDialogo()
-        self._notificacoes: list[NotificacaoFlutuante] = []
+        # Itens espalhados pelo mapa
+        self.itens: list[ItemMapa] = [
+            ItemMapa("Pokebola", 300, 200),
+            ItemMapa("Poção",    550, 120),
+            ItemMapa("Pokebola", 700, 350),
+        ]
 
-        # teclas: evita repetição de input no mesmo frame
-        self._tecla_espaco_anterior = False
-        self._movendo = False
+        # Estado de salvamento
+        self._hp     = 80
+        self._hp_max = 100
+        self._xp     = 40
+        self._xp_max = 100
+        self._nivel  = 1
 
-        # item mais relevante para mostrar no HUD (o último coletado)
-        self._ultimo_item: str | None = None
-        self._contador_hud: dict[str, int] = {}   # espelho do inventário
+        # Diálogo de boas-vindas
+        self.dialogo.falar_varias([
+            "Bem-vindo ao CIn!  Use as setas para mover.",
+            "Pressione Espaço para coletar itens e avançar diálogos.",
+            "Pressione S para salvar seu progresso.",
+        ])
 
-    # ── Cena interface ───────────────────────────────────────────────────────
+        # Fundo do mapa (placeholder com grid)
+        self._fundo = self._gerar_fundo()
 
-    def proxima_cena(self):
-        return self._proxima
+    # ------------------------------------------------------------------
+    def _gerar_fundo(self) -> pygame.Surface:
+        s = pygame.Surface((LARGURA, ALTURA))
+        s.fill((34, 60, 34))      # grama escura
+        for cx in range(0, LARGURA, 64):
+            for cy in range(0, ALTURA, 64):
+                cor = (38, 66, 38) if (cx // 64 + cy // 64) % 2 == 0 else (30, 54, 30)
+                pygame.draw.rect(s, cor, (cx, cy, 64, 64))
+        # Bancadas
+        for r in self.colisoes[4:]:
+            pygame.draw.rect(s, (90, 60, 30), r)
+            pygame.draw.rect(s, (60, 40, 20), r, 2)
+        # Bordas
+        pygame.draw.rect(s, (20, 20, 40), (0, 0, LARGURA, 16))
+        pygame.draw.rect(s, (20, 20, 40), (0, ALTURA - 16, LARGURA, 16))
+        pygame.draw.rect(s, (20, 20, 40), (0, 0, 16, ALTURA))
+        pygame.draw.rect(s, (20, 20, 40), (LARGURA - 16, 0, 16, ALTURA))
+        return s
 
-    def processar_eventos(self, eventos: list[pygame.event.Event]):
-        for ev in eventos:
-            if ev.type == pygame.QUIT:
-                pygame.quit()
-                raise SystemExit
+    # ------------------------------------------------------------------
+    def handle_event(self, event: pygame.event.Event) -> None:
+        if event.type == pygame.KEYDOWN:
+            if event.key == pygame.K_SPACE:
+                if self.dialogo.ativo:
+                    self.dialogo.avancar()
+                else:
+                    self._tentar_interagir()
+            elif event.key == pygame.K_s:
+                self._salvar()
 
-    def atualizar(self, dt: float):
-        tecla = pygame.key.get_pressed()
+    def _tentar_interagir(self) -> None:
+        coletado = verificar_coleta(
+            self.player.rect, self.itens, self.inventario
+        )
+        if coletado:
+            qtd = self.inventario.quantidade(coletado)
+            hud.notificar(f"+ {coletado}  (total: {qtd})")
 
-        # ─ Diálogo ativo: só avança com Espaço ─────────────────────────────
-        espaco_agora = bool(tecla[pygame.K_SPACE])
-        espaco_pressionado = espaco_agora and not self._tecla_espaco_anterior
-        self._tecla_espaco_anterior = espaco_agora
+    def _salvar(self) -> None:
+        hud.notificar("Jogo salvo!")
+        # TODO: serializar estado em arquivo JSON
 
-        if self.dialogo.ativo:
-            self.dialogo.atualizar()
-            if espaco_pressionado:
-                self.dialogo.avancar()
-            # bloqueia movimento enquanto dialogo ativo
-            return
+    # ------------------------------------------------------------------
+    def update(self) -> None:
+        teclas = pygame.key.get_pressed()
+        if not self.dialogo.ativo:
+            if teclas[pygame.K_LEFT]:
+                self.player.mover("esquerda", self.colisoes)
+            elif teclas[pygame.K_RIGHT]:
+                self.player.mover("direita", self.colisoes)
+            elif teclas[pygame.K_UP]:
+                self.player.mover("cima", self.colisoes)
+            elif teclas[pygame.K_DOWN]:
+                self.player.mover("baixo", self.colisoes)
 
-        # ─ Movimento ────────────────────────────────────────────────────────
-        objetos_colisao = [o for o in self.objetos]
-        moveu = False
-        if tecla[pygame.K_RIGHT]:
-            moveu = self.player.mover('direita', objetos_colisao)
-        elif tecla[pygame.K_LEFT]:
-            moveu = self.player.mover('esquerda', objetos_colisao)
-        elif tecla[pygame.K_UP]:
-            moveu = self.player.mover('cima', objetos_colisao)
-        elif tecla[pygame.K_DOWN]:
-            moveu = self.player.mover('baixo', objetos_colisao)
+        self.dialogo.atualizar()
 
-        # ─ Interação (Espaço) ────────────────────────────────────────────────
-        if espaco_pressionado:
-            self._tentar_interagir()
+    # ------------------------------------------------------------------
+    def draw(self, surface: pygame.Surface) -> None:
+        surface.blit(self._fundo, (0, 0))
 
-        # ─ Coleta automática por contato ────────────────────────────────────
-        if moveu:
-            self._verificar_coleta_automatica()
-
-        # ─ Notificações flutuantes ───────────────────────────────────────────
-        for n in self._notificacoes:
-            n.atualizar()
-        self._notificacoes = [n for n in self._notificacoes if n.ativa]
-
-        # ─ Transição de cena ────────────────────────────────────────────────
-        if self._proxima_fn:
-            self._proxima = self._proxima_fn(self.player, self.inventario)
-
-    def desenhar(self, surface: pygame.Surface):
-        # fundo
-        surface.blit(self.fundo, (0, 0))
-
-        # itens no chão
         for item in self.itens:
             item.desenhar(surface)
 
-        # player
         self.player.desenhar(surface)
 
-        # notificações flutuantes
-        for n in self._notificacoes:
-            n.desenhar(surface)
+        # HUD
+        hud.hud_jogador(surface,
+                         self._hp, self._hp_max,
+                         self._xp, self._xp_max,
+                         self._nivel)
 
-        # HUD: contador de itens (canto superior direito)
-        self._desenhar_hud_itens(surface)
+        # Contadores de itens coletados
+        y = 75
+        for nome, qtd in self.inventario.itens().items():
+            hud.mostrar_contador_item(surface, nome, qtd, x=10, y=y)
+            y += 18
 
-        # diálogo inferior
-        if self.dialogo.ativo:
-            self.dialogo.desenhar(surface)
+        # Dica de teclas
+        hud.texto(surface,
+                  "← ↑ → ↓ mover  |  Espaço interagir  |  S salvar",
+                  LARGURA // 2 - 240, ALTURA - 14,
+                  cor=(150, 150, 150), fonte="sm")
 
-    # ── Interno ──────────────────────────────────────────────────────────────
-
-    def _tentar_interagir(self):
-        """Verifica interação com itens (por frente) e com NPCs."""
-        frente = self.player.rect_frente()
-
-        # coleta por interação
-        nome_coletado = verificar_coleta(frente, self.itens, self.inventario)
-        if nome_coletado:
-            qtd = self.inventario.quantidade(nome_coletado)
-            self.dialogo.falar(f'Você coletou {nome_coletado}! (Total: {qtd})')
-            self._notificar(f'+1 {nome_coletado}', self.player.x, self.player.y - 20)
-            self._ultimo_item = nome_coletado
-            self._contador_hud = dict(self.inventario.itens())
-            return
-
-        # interação com NPCs
-        for npc in self.npcs:
-            if frente.colliderect(npc['rect']):
-                for fala in npc.get('falas', []):
-                    self.dialogo.falar(fala)
-                return
-
-    def _verificar_coleta_automatica(self):
-        """
-        Coleta itens que o player toca ao caminhar
-        (sem precisar pressionar Espaço – útil para itens de passagem).
-        """
-        nome_coletado = verificar_coleta(
-            self.player.rect, self.itens, self.inventario
-        )
-        if nome_coletado:
-            qtd = self.inventario.quantidade(nome_coletado)
-            self.dialogo.falar(f'Você pegou {nome_coletado}! (x{qtd})')
-            self._notificar(f'+1 {nome_coletado}', self.player.x, self.player.y - 20)
-            self._ultimo_item = nome_coletado
-            self._contador_hud = dict(self.inventario.itens())
-
-    def _notificar(self, msg: str, x: float, y: float):
-        self._notificacoes.append(
-            NotificacaoFlutuante(msg, int(x), int(y), AMARELO, 90)
-        )
-
-    def _desenhar_hud_itens(self, surface: pygame.Surface):
-        """
-        Exibe todos os itens do inventário no canto superior direito,
-        atualizado em tempo real a cada frame.
-        """
-        itens_atuais = self.inventario.itens()
-        if not itens_atuais:
-            return
-        y_base = 10
-        for nome, qtd in itens_atuais.items():
-            mostrar_contador_item(surface, nome, qtd, x=820, y=y_base)
-            y_base += 26
+        hud.desenhar_notificacoes(surface)
+        self.dialogo.desenhar(surface)

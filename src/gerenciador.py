@@ -1,59 +1,43 @@
 # scenes/gerenciador.py
-# Padrão de projeto: State (Máquina de estados para as cenas do jogo).
-# Cada cena é uma classe com métodos: processar_eventos, atualizar, desenhar.
-
+"""
+Padrão State: cada cena é um objeto com update() e draw().
+GerenciadorCenas mantém a cena ativa e faz a transição entre elas.
+"""
 import pygame
-import sys
 
 
 class Cena:
-    """Interface base para todas as cenas."""
+    """Interface base de uma cena."""
 
-    def processar_eventos(self, eventos: list[pygame.event.Event]):
+    def __init__(self, gerenciador: "GerenciadorCenas"):
+        self.gerenciador = gerenciador
+
+    def handle_event(self, event: pygame.event.Event) -> None:
         pass
 
-    def atualizar(self, dt: float):
+    def update(self) -> None:
         pass
 
-    def desenhar(self, surface: pygame.Surface):
+    def draw(self, surface: pygame.Surface) -> None:
         pass
 
-    def proxima_cena(self) -> 'Cena | None':
-        """Retorna a próxima cena quando a atual terminar, ou None."""
-        return None
 
-
+# ------------------------------------------------------------------
 class GerenciadorCenas:
-    """
-    Controla qual cena está ativa e delega os três métodos do loop.
-    
-    Uso:
-        gerenciador = GerenciadorCenas(cena_inicial)
-        while rodando:
-            eventos = pygame.event.get()
-            gerenciador.processar_eventos(eventos)
-            gerenciador.atualizar(dt)
-            gerenciador.desenhar(janela)
-            proxima = gerenciador.cena_atual.proxima_cena()
-            if proxima:
-                gerenciador.trocar(proxima)
-    """
+    def __init__(self):
+        self._cena_atual: Cena | None = None
 
-    def __init__(self, cena_inicial: Cena):
-        self._cena: Cena = cena_inicial
+    def trocar(self, cena: Cena) -> None:
+        self._cena_atual = cena
 
-    @property
-    def cena_atual(self) -> Cena:
-        return self._cena
+    def handle_event(self, event: pygame.event.Event) -> None:
+        if self._cena_atual:
+            self._cena_atual.handle_event(event)
 
-    def trocar(self, nova_cena: Cena):
-        self._cena = nova_cena
+    def update(self) -> None:
+        if self._cena_atual:
+            self._cena_atual.update()
 
-    def processar_eventos(self, eventos):
-        self._cena.processar_eventos(eventos)
-
-    def atualizar(self, dt: float):
-        self._cena.atualizar(dt)
-
-    def desenhar(self, surface: pygame.Surface):
-        self._cena.desenhar(surface)
+    def draw(self, surface: pygame.Surface) -> None:
+        if self._cena_atual:
+            self._cena_atual.draw(surface)

@@ -1,135 +1,62 @@
 # entities/player.py
-# Classe Player isolada, sem dependências globais de variaveis.py.
-
 import pygame
-from core.config import PLAYER_W, PLAYER_H, LARGURA, ALTURA, VEL
+from core.config import (LARGURA, ALTURA, PLAYER_W, PLAYER_H,
+                          VEL, POS_INICIAL, AZUL_ESC)
 
 
 class Player:
-    """
-    Gerencia posição, movimento e colisão do personagem do jogador.
+    """Personagem controlado pelo jogador."""
 
-    Parâmetros
-    ----------
-    x, y        : posição inicial em pixels
-    imagens     : dict com chaves 'frente','atras','direita','esquerda',
-                  'andando_frente1','andando_frente2', etc.
-    """
-
-    DIRECOES = ('direita', 'esquerda', 'cima', 'baixo')
-
-    def __init__(self, x: int, y: int, imagens: dict):
-        self.x = float(x)
-        self.y = float(y)
-        self.vel = VEL
+    def __init__(self):
+        self.x, self.y = POS_INICIAL
         self.w = PLAYER_W
         self.h = PLAYER_H
-        self.imagens = imagens
-        self.visual_atual = imagens.get('frente')
-        self._andada = 0           # alterna sprites de caminhada
+        self.vel = VEL
 
-        # rect usado para colisão
-        self.rect = pygame.Rect(int(self.x), int(self.y), self.w, self.h)
+        # Sprite placeholder (retângulo colorido) – substituir por imagem real
+        self.surface = pygame.Surface((self.w, self.h), pygame.SRCALPHA)
+        self.surface.fill(AZUL_ESC)
+        # Olhos
+        pygame.draw.circle(self.surface, (255, 255, 255), (20, 22), 7)
+        pygame.draw.circle(self.surface, (255, 255, 255), (44, 22), 7)
+        pygame.draw.circle(self.surface, (0, 0, 0),       (22, 23), 3)
+        pygame.draw.circle(self.surface, (0, 0, 0),       (46, 23), 3)
 
-    # ── Movimento ────────────────────────────────────────────────────────────
+        # Tentativa de carregar sprite real
+        try:
+            img = pygame.image.load("assets/sprites/player.png").convert_alpha()
+            self.surface = pygame.transform.scale(img, (self.w, self.h))
+        except Exception:
+            pass  # mantém placeholder
 
-    def mover(self, direcao: str, objetos_colisao: list[pygame.Rect]) -> bool:
-        """
-        Tenta mover o player na direção dada.
-        Retorna True se o movimento foi realizado, False se bloqueado.
-        """
-        dx = dy = 0
-        if direcao == 'direita':
-            dx = self.vel
-            self._atualizar_visual('direita')
-        elif direcao == 'esquerda':
+        self.rect = pygame.Rect(self.x, self.y, self.w, self.h)
+
+    # ------------------------------------------------------------------
+    def mover(self, direcao: str, objetos_colisao: list[pygame.Rect]) -> None:
+        """Move o player em 'direcao' se não colidir com nada."""
+        dx, dy = 0, 0
+        if direcao == "esquerda":
             dx = -self.vel
-            self._atualizar_visual('esquerda')
-        elif direcao == 'cima':
+        elif direcao == "direita":
+            dx = self.vel
+        elif direcao == "cima":
             dy = -self.vel
-            self._atualizar_visual('cima')
-        elif direcao == 'baixo':
+        elif direcao == "baixo":
             dy = self.vel
-            self._atualizar_visual('baixo')
 
-        nx = self.x + dx
-        ny = self.y + dy
+        novo = self.rect.move(dx, dy)
 
-        if self._fora_dos_limites(nx, ny):
-            return False
+        # Limites da tela
+        novo.clamp_ip(pygame.Rect(0, 0, LARGURA, ALTURA))
 
-        nr = pygame.Rect(int(nx), int(ny), self.w, self.h)
+        # Colisão com objetos
         for obj in objetos_colisao:
-            if nr.colliderect(obj):
-                return False
+            if novo.colliderect(obj):
+                return  # bloqueia movimento
 
-        self.x, self.y = nx, ny
-        self.rect.x = int(self.x)
-        self.rect.y = int(self.y)
-        self._andada = 1 - self._andada   # alterna animação
-        return True
+        self.rect = novo
+        self.x, self.y = self.rect.topleft
 
-    def set_posicao(self, x: int, y: int):
-        self.x, self.y = float(x), float(y)
-        self.rect.x = int(self.x)
-        self.rect.y = int(self.y)
-
-    # ── Verificação de frente (para interação) ───────────────────────────────
-
-    def rect_frente(self) -> pygame.Rect:
-        """
-        Retorna um rect de 64×64 imediatamente à frente do player,
-        útil para detectar interações (falar com NPC, coletar item).
-        """
-        r = self.rect.copy()
-        if self.visual_atual in (
-            self.imagens.get('frente'),
-            self.imagens.get('andando_frente1'),
-            self.imagens.get('andando_frente2'),
-        ):
-            r.y += self.h
-        elif self.visual_atual in (
-            self.imagens.get('atras'),
-            self.imagens.get('andando_atras1'),
-            self.imagens.get('andando_atras2'),
-        ):
-            r.y -= self.h
-        elif self.visual_atual in (
-            self.imagens.get('direita'),
-            self.imagens.get('andando_direita1'),
-            self.imagens.get('andando_direita2'),
-        ):
-            r.x += self.w
-        elif self.visual_atual in (
-            self.imagens.get('esquerda'),
-            self.imagens.get('andando_esquerda1'),
-            self.imagens.get('andando_esquerda2'),
-        ):
-            r.x -= self.w
-        return r
-
-    # ── Renderização ─────────────────────────────────────────────────────────
-
-    def desenhar(self, surface: pygame.Surface):
-        if self.visual_atual:
-            surface.blit(self.visual_atual, (int(self.x), int(self.y)))
-
-    # ── Interno ──────────────────────────────────────────────────────────────
-
-    def _atualizar_visual(self, direcao: str):
-        suf = '1' if self._andada == 0 else '2'
-        mapa = {
-            'direita':   f'andando_direita{suf}',
-            'esquerda':  f'andando_esquerda{suf}',
-            'cima':      f'andando_atras{suf}',
-            'baixo':     f'andando_frente{suf}',
-        }
-        chave = mapa.get(direcao)
-        parado = {'direita': 'direita', 'esquerda': 'esquerda',
-                  'cima': 'atras', 'baixo': 'frente'}
-        self.visual_atual = (
-            self.imagens.get(chave) or self.imagens.get(parado[direcao])
-        )
-
-    def _fora_dos_limites(self, x: float, y: float) -> bool:
-        return x < 0 or x + self.w > LARGURA or y < 0 or y + self.h > ALTURA
+    # ------------------------------------------------------------------
+    def desenhar(self, surface: pygame.Surface) -> None:
+        surface.blit(self.surface, self.rect)
